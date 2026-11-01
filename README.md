@@ -15,9 +15,19 @@ agente_eventos ◀── cada paso ── agente.py (GitHub Actions de ESTE repo
                                    │ solo LEE las tablas de Alertas-analyzer:
                                    │ alertas_digemid, modificatorias_digemid, cima_cambios,
                                    │ pavs_alertas, fda_aems_senales, ema_prac_senales,
-                                   │ ema_arbitrajes, alertas_cdsco, pvpi_senales, medicamentos
+                                   │ ema_arbitrajes, alertas_cdsco, pvpi_senales, medicamentos,
+                                   │ grafo_relaciones (Red de señales)
                                    └ escribe solo en agente_tareas / agente_eventos
 ```
+
+## Red de señales
+
+Herramienta `red_de_senales`: lee `grafo_relaciones`, que Alertas-analyzer regenera a diario (`obsidian_export.py`)
+con todas las fuentes unificadas por principio activo y código ATC, incluidas las agencias de PAVS.
+- Con término: qué agencias alertaron sobre la molécula, línea de tiempo y moléculas de la misma clase ATC (nivel 4).
+- Sin término: ranking de señales cruzadas (moléculas alertadas por ≥ N agencias), opcionalmente filtrado por agencia.
+- Devuelve el enlace `https://russali-ux.github.io/Alertas-analyzer/red/?m=<molécula>` para abrir el grafo centrado.
+- Baldosa «Red de señales» en el tablero. Pruebas sin red: `tests/test_red.py`.
 
 ## Análisis de corridas de Conkosafe Lab (datos SIMULADOS)
 

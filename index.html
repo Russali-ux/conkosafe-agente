@@ -208,6 +208,7 @@ const EST = [
   {k:'fda_aems',       n:'FDA AEMS',          c:'#2d6fd8', g:[2,1]},
   {k:'ema',            n:'EMA PRAC',          c:'#6044b8', g:[0,2]},
   {k:'india',          n:'India · CDSCO/PvPI',c:'#0f97a6', g:[1,2]},
+  {k:'red',            n:'Red de señales',    c:'#0d1b8c', g:[3,1]},
   {k:'portafolio',     n:'Portafolio',        c:'#b8417e', g:[2,2]},
   {k:'lab',            n:'Conkosafe Lab (simulado)', c:'#7a8a1f', g:[3,2]},
   {k:'informe',        n:'Informe',           c:'#3d4b5c', g:[3,3]},
@@ -217,6 +218,8 @@ const pos = ([i,j]) => ({x:(i-j)*P, y:(i+j)*P/2});
 const VB = {x:-502, y:-150, w:1004, h:786};
 const SUGERENCIAS = [
   'Revisa todas las fuentes por «valproato» en los últimos 12 meses y cruza con el portafolio',
+  '¿Qué moléculas tienen señales cruzadas en 3 o más agencias este año? Usa la red de señales',
+  'Triangula «semaglutida» entre agencias y dime qué otras moléculas de su clase ATC tienen alertas',
   '¿Qué fuentes están desactualizadas? Dame el estado de todas',
   'Señales de FDA y EMA de los últimos 90 días que afecten productos de mi portafolio',
   'Actualiza CIMA y dime los cambios de ficha técnica de esta semana',
@@ -372,7 +375,7 @@ const ICONOS = {
 
 function estados() {
   const m = {};
-  for (const s of EST) m[s.k] = {st:'idle', n:null, ultima:null, pasos:0, rs:null, ultimoMsg:''};
+  for (const s of EST) m[s.k] = {st:'idle', n:null, ultima:null, pasos:0, rs:null, ag:null, ultimoMsg:''};
   for (const e of eventos) {
     const st = m[e.estacion] || m.agente, mt = e.metricas || {};
     st.st = ({inicio:'activo', progreso:'activo', pensamiento:'activo', ok:'ok', aviso:'aviso', error:'error'})[e.tipo] || st.st;
@@ -380,6 +383,7 @@ function estados() {
     if (mt.total != null && st.n == null) st.n = mt.total;
     if (mt.ultima) st.ultima = mt.ultima;
     if (mt.rs_por_vencer != null) st.rs = mt.rs_por_vencer;
+    if (mt.agencias != null) st.ag = mt.agencias;
     st.ultimoMsg = e.mensaje;
     if (e.estacion !== 'agente' && e.tipo === 'inicio') m.agente.pasos++;
   }
@@ -403,6 +407,7 @@ function lineas(s, st) {
   }
   if (s.k === 'informe') return [['Estado', st.st === 'ok' ? 'listo' : st.st === 'idle' ? '—' : 'redactando'], ['Hallazgos', v(st.n)]];
   if (s.k === 'portafolio') return [['Coinciden', v(st.n)], ['RS ≤ 180 días', v(st.rs)]];
+  if (s.k === 'red') return [['Encontrados', v(st.n)], ['Agencias', v(st.ag)]];
   return [['Encontrados', v(st.n)], ['Último dato', v(st.ultima)]];
 }
 
@@ -555,6 +560,8 @@ async function cancelar() {
 const GUION = [
   ['agente','inicio','Leyendo la instrucción con claude-haiku-5-5',{}],
   ['agente','pensamiento','Busco metformina en las fuentes peruanas y «metformin» en las internacionales; al final cruzo con el portafolio.',{}],
+  ['red','inicio','Consultando la Red de señales: «metformina»',{}],
+  ['red','ok','Metformina: 7 agencia(s), 16 alerta(s)',{encontrados:16, agencias:7}],
   ['digemid','inicio','Buscando «metformina» en Alertas DIGEMID',{}],
   ['digemid','ok','4 registro(s) en Alertas DIGEMID',{encontrados:4, ultima:'2026-01-26'}],
   ['modificatorias','inicio','Buscando «metformina» en Modificatorias RS',{}],

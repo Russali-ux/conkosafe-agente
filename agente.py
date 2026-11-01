@@ -40,7 +40,7 @@ import re
 import sys
 import time
 import unicodedata
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import requests
 
@@ -115,7 +115,13 @@ FUENTES: dict[str, dict] = {
         ],
     },
 }
-ESTACIONES = ["agente", *FUENTES.keys(), "portafolio", "lab", "informe"]
+ESTACIONES = ["agente", *FUENTES.keys(), "red", "portafolio", "lab", "informe"]
+
+# Red de señales: relaciones alerta–molécula–agencia que genera Alertas-analyzer (obsidian_export.py) a diario.
+RED_TABLA = "grafo_relaciones"
+RED_URL = (os.environ.get("AGENTE_RED_URL") or "https://russali-ux.github.io/Alertas-analyzer/red/").rstrip("/") + "/"
+RED_COLS = "agencia,fuente_nombre,alerta_id,titulo,fecha,anio,tipo,urgencia,url,molecula,molecula_clave,atc"
+RED_MAX_FILAS = 20000
 
 # Conkosafe Lab: corridas con DATOS SIMULADOS publicadas en Vercel (solo lectura, URL fija).
 LAB_URL = (os.environ.get("AGENTE_LAB_URL") or "https://conkosafe-lab-web.vercel.app").rstrip("/")
@@ -308,6 +314,104 @@ def actualizar_fuente(fuente: str, *, log: Bitacora) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Red de señales (tabla grafo_relaciones)
+# ---------------------------------------------------------------------------
+def _red_filas(filtros: list[str]) -> list[dict]:
+    """Lee grafo_relaciones paginando de 1000 en 1000 (tope RED_MAX_FILAS).
+    `filtros` son condiciones PostgREST (p. ej. 'agencia.eq.FDA'); se combinan en un solo and=(...)."""
+    out, desde = [], 0
+    cond = [f"and=({','.join(filtros)})"] if filtros else []
+    while desde < RED_MAX_FILAS:
+        q = "&".join([f"select={RED_COLS}", "order=id", f"offset={desde}", "limit=1000", *cond])
+        filas, _ = sb_get(RED_TABLA, q)
+        out += filas
+        if len(filas) < 1000:
+            break
+        desde += 1000
+    return out
+
+
+def _red_agrupar(filas: list[dict]) -> dict[str, dict]:
+    mols: dict[str, dict] = {}
+    for f in filas:
+        m = mols.setdefault(f["molecula_clave"], {"molecula": f["molecula"], "atc": f.get("atc"),
+                                                  "agencias": {}, "alertas": set(), "ultima": None})
+        m["alertas"].add(f["alerta_id"])
+        m["agencias"][f["agencia"]] = m["agencias"].get(f["agencia"], 0) + 1
+        m["atc"] = m["atc"] or f.get("atc")
+        fecha = f.get("fecha") or (f"{f['anio']}-12-31" if f.get("anio") else None)
+        if fecha and (not m["ultima"] or fecha > m["ultima"]):
+            m["ultima"] = fecha
+    return mols
+
+
+def _red_resumen(m: dict) -> dict:
+    return {"molecula": m["molecula"], "atc": m["atc"], "n_agencias": len(m["agencias"]),
+            "agencias": dict(sorted(m["agencias"].items(), key=lambda x: -x[1])),
+            "n_alertas": len(m["alertas"]), "ultima_fecha": m["ultima"]}
+
+
+def red_de_senales(termino: str | None = None, agencia: str | None = None, desde: str | None = None,
+                   min_agencias: int = 2, limite: int = 15, *, log: Bitacora) -> dict:
+    """Señales cruzadas entre agencias. Con término: detalle de la molécula (agencias, línea de tiempo y
+    moléculas de la misma clase ATC). Sin término: ranking de moléculas alertadas por más agencias."""
+    limite = max(1, min(int(limite or 15), 40))
+    min_agencias = max(1, int(min_agencias or 1))
+    filtros = []
+    if desde:
+        filtros.append(f"or(fecha.gte.{desde},and(fecha.is.null,anio.gte.{desde[:4]}))")
+    desc = f"«{termino}»" if termino else "señales cruzadas"
+    log("red", "inicio", f"Consultando la Red de señales: {desc}" + (f" · {agencia}" if agencia else "")
+        + (f" desde {desde}" if desde else ""))
+    try:
+        if termino:
+            t = _ilike(termino)
+            filas = _red_filas([*filtros, f"or(molecula.ilike.{t},molecula_clave.ilike.{t})"])
+            mols = _red_agrupar(filas)
+            if not mols:
+                log("red", "aviso", f"«{termino}» no aparece en la Red de señales", encontrados=0)
+                return {"total": 0, "nota": "Sin relaciones para ese término; prueba el nombre en inglés o la DCI."}
+            principal = max(mols.values(), key=lambda m: (len(m["agencias"]), len(m["alertas"])))
+            linea = sorted({(f.get("fecha") or str(f.get("anio") or ""), f["agencia"], f.get("titulo") or "",
+                             f.get("urgencia") or "", f.get("url") or "", f.get("fuente_nombre") or "")
+                            for f in filas if f["molecula_clave"] in mols}, reverse=True)[:25]
+            clase = []
+            if principal["atc"] and len(principal["atc"]) >= 5:
+                pref = principal["atc"][:5]
+                vecinas = _red_agrupar(_red_filas([*filtros, f"atc.like.{quote(pref)}*"]))
+                clase = [_red_resumen(m) for k, m in sorted(vecinas.items(), key=lambda x: -len(x[1]["agencias"]))
+                         if k not in mols][:10]
+            res = {"moleculas": [_red_resumen(m) for m in mols.values()][:10],
+                   "linea_de_tiempo": [{"fecha": a, "agencia": b, "titulo": c[:200], "urgencia": d, "url": e,
+                                        "fuente": f} for a, b, c, d, e, f in linea],
+                   "misma_clase_atc": clase,
+                   "enlace_red": f"{RED_URL}?m={quote(principal['molecula'])}"}
+            log("red", "ok", f"{principal['molecula']}: {len(principal['agencias'])} agencia(s), "
+                f"{len(principal['alertas'])} alerta(s)", encontrados=len(principal["alertas"]),
+                agencias=len(principal["agencias"]), ultima=principal["ultima"])
+            return res
+        if agencia:
+            filtros.append(f"agencia.eq.{quote(agencia.upper())}")
+            # con agencia: se traen todas las filas de las moléculas que esa agencia alertó
+            claves = {f["molecula_clave"] for f in _red_filas(filtros)}
+            filtros = [x for x in filtros if not x.startswith("agencia.")]
+            filas = [f for f in _red_filas(filtros) if f["molecula_clave"] in claves]
+        else:
+            filas = _red_filas(filtros)
+        mols = _red_agrupar(filas)
+        ranking = sorted((m for m in mols.values() if len(m["agencias"]) >= min_agencias),
+                         key=lambda m: (-len(m["agencias"]), -len(m["alertas"])))
+        log("red", "ok" if ranking else "aviso",
+            f"{len(ranking)} molécula(s) con alertas de ≥{min_agencias} agencias",
+            encontrados=len(ranking), agencias=len({a for m in mols.values() for a in m["agencias"]}))
+        return {"total": len(ranking), "criterio": f"≥{min_agencias} agencias", "ranking": [_red_resumen(m) for m in ranking[:limite]],
+                "enlace_red": RED_URL}
+    except requests.RequestException as e:
+        log("red", "error", f"Error consultando la Red de señales: {e}")
+        return {"error": str(e)}
+
+
+# ---------------------------------------------------------------------------
 # Conkosafe Lab (DATOS SIMULADOS): lectura de corridas publicadas
 # ---------------------------------------------------------------------------
 _CACHE_LAB: dict[str, dict] = {}
@@ -450,6 +554,25 @@ HERRAMIENTAS = [
         },
     },
     {
+        "name": "red_de_senales",
+        "description": ("Red de señales: relaciones molécula–agencia de TODAS las fuentes ya unificadas por "
+                        "principio activo y código ATC (incluye PAVS con sus agencias: AEMPS, MHRA, TGA, "
+                        "COFEPRIS, etc.). Con 'termino' devuelve qué agencias alertaron sobre la molécula, su "
+                        "línea de tiempo y moléculas de la misma clase ATC. Sin término devuelve el ranking de "
+                        "señales cruzadas (moléculas alertadas por varias agencias). Úsala PRIMERO para "
+                        "preguntas de triangulación entre agencias, señales cruzadas o '¿quién más alertó?'."),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "termino": {"type": "string", "description": "Molécula o principio activo (ES o EN). Vacío = ranking"},
+                "agencia": {"type": "string", "description": "Opcional: limitar el ranking a moléculas alertadas por esta agencia (p. ej. DIGEMID, FDA, AEMPS)"},
+                "desde": {"type": "string", "description": "Fecha mínima AAAA-MM-DD (opcional)"},
+                "min_agencias": {"type": "integer", "description": "Para el ranking: mínimo de agencias (por defecto 2)"},
+                "limite": {"type": "integer", "description": "Moléculas en el ranking, 1-40 (por defecto 15)"},
+            },
+        },
+    },
+    {
         "name": "estado_fuentes",
         "description": "Total de registros y fecha del último dato de cada fuente. Úsala para preguntas de "
                        "salud del sistema o para saber si una fuente está desactualizada.",
@@ -492,6 +615,8 @@ consultas con herramientas. Reglas:
 - Planifica brevemente y luego consulta SOLO las fuentes relevantes para la instrucción (si es amplia, todas).
 - Si la instrucción menciona un producto o principio activo, cruza también con el portafolio.
 - Prueba sinónimos razonables (nombre en inglés/español, DCI) si una búsqueda sale vacía.
+- Para triangular una señal entre agencias o pedir «señales cruzadas», usa primero red_de_senales y luego \
+buscar_en_fuente para el detalle. Incluye en el informe el enlace a la Red de señales que devuelve la herramienta.
 - No inventes registros, fechas ni enlaces: todo lo del informe debe venir de los resultados.
 - Señala plazos regulatorios relevantes (p. ej. D.S. 016-2011-SA) solo cuando apliquen.
 - Termina SIEMPRE con entregar_informe, en español, claro y accionable."""
@@ -643,6 +768,9 @@ def _ejecutar(nombre: str, args: dict, log: Bitacora, permitidas: set[str] | Non
     if nombre == "buscar_en_fuente":
         return buscar_en_fuente(args.get("fuente", ""), args.get("termino"), args.get("desde"),
                                 args.get("limite", 8), log=log)
+    if nombre == "red_de_senales":
+        return red_de_senales(args.get("termino"), args.get("agencia"), args.get("desde"),
+                              args.get("min_agencias", 2), args.get("limite", 15), log=log)
     if nombre == "estado_fuentes":
         return estado_fuentes(log=log)
     if nombre == "cruzar_portafolio":
@@ -780,13 +908,25 @@ def motor_heuristico(tarea: dict, log: Bitacora) -> dict:
         n = r.get("total", 0) or 0
         total_global += n
         filas_md.append(f"| {FUENTES[k]['nombre']} | {n} |")
+    red = red_de_senales(termino, desde=desde, log=log) if termino else red_de_senales(desde=desde, limite=10, log=log)
     port = cruzar_portafolio(termino, log=log) if termino else {"total": 0}
+    if termino and red.get("moleculas"):
+        m0 = red["moleculas"][0]
+        red_md = [f"**Red de señales:** {m0['molecula']} ({m0.get('atc') or 'sin ATC'}) alertada por "
+                  f"{m0['n_agencias']} agencia(s): " + ", ".join(f"{a} ({n})" for a, n in m0["agencias"].items())
+                  + f" · [ver en la red]({red['enlace_red']})", ""]
+    elif red.get("ranking"):
+        red_md = ["**Señales cruzadas (Red de señales):**", "", "| Molécula | Agencias | Alertas |", "|---|---|---|",
+                  *[f"| {m['molecula']} | {m['n_agencias']} | {m['n_alertas']} |" for m in red["ranking"]], "",
+                  f"[Abrir la Red de señales]({red['enlace_red']})", ""]
+    else:
+        red_md = []
     resumen = (f"{total_global} registro(s) sobre «{termino}» en las fuentes; "
                f"{port.get('total', 0)} producto(s) del portafolio coinciden.") if termino else \
               f"{total_global} registro(s) en el periodo."
     informe = "\n".join([f"## Resultado: {termino or 'todas las fuentes'}", "",
                          f"Periodo: desde {desde or 'el inicio'} hasta {HOY.isoformat()}", "",
-                         "| Fuente | Registros |", "|---|---|", *filas_md, "",
+                         "| Fuente | Registros |", "|---|---|", *filas_md, "", *red_md,
                          f"Productos del portafolio que coinciden: **{port.get('total', 0)}**", "",
                          "_Informe generado por el motor heurístico; configura ANTHROPIC_API_KEY para el análisis "
                          "completo con Claude._"])
