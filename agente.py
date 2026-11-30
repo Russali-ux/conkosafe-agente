@@ -796,6 +796,36 @@ def _cancelada(tarea_id: str) -> bool:
     return bool(filas) and filas[0]["estado"] == "cancelada"
 
 
+def cargar_clave_panel() -> None:
+    """Toma la clave de Claude del panel «Configuración IA» de ConkoSafe (Supabase Vault).
+
+    - IA desactivada en el panel → se quita ANTHROPIC_API_KEY y se usa el motor heurístico.
+    - Clave guardada en el panel → reemplaza a la del secreto de GitHub.
+    - Sin panel (migración sin aplicar) o sin clave guardada → se mantiene el secreto ANTHROPIC_API_KEY.
+    """
+    try:
+        r = requests.post(f"{SUPABASE_URL}/rest/v1/rpc/ia_estado", headers=_h(), json={}, timeout=15)
+        r.raise_for_status()
+        estado = (r.json() or [None])[0]
+        if not estado:
+            return
+        if not estado.get("activo"):
+            os.environ.pop("ANTHROPIC_API_KEY", None)
+            print("Configuración IA: desactivada en el panel → motor heurístico")
+            return
+        if estado.get("tiene_clave"):
+            r = requests.post(f"{SUPABASE_URL}/rest/v1/rpc/ia_obtener_clave", headers=_h(), json={}, timeout=15)
+            r.raise_for_status()
+            clave = r.json()
+            if isinstance(clave, str) and clave.startswith("sk-ant-"):
+                os.environ["ANTHROPIC_API_KEY"] = clave
+                print(f"Configuración IA: clave del panel ({estado.get('pista') or 'sin pista'})")
+                return
+        print("Configuración IA: sin clave en el panel → se usa el secreto ANTHROPIC_API_KEY si existe")
+    except (requests.RequestException, ValueError) as e:
+        print(f"Configuración IA no disponible ({type(e).__name__}); se usa el secreto ANTHROPIC_API_KEY")
+
+
 def motor_claude(tarea: dict, log: Bitacora) -> dict:
     import anthropic
 
@@ -1054,6 +1084,8 @@ def main() -> None:
     a = ap.parse_args()
     if not SERVICE_KEY:
         sys.exit("Falta SUPABASE_SERVICE_ROLE_KEY")
+    if not a.simular:
+        cargar_clave_panel()
     if a.tarea:
         if not re.fullmatch(r"[0-9a-fA-F-]{36}", a.tarea):
             sys.exit("--tarea debe ser un UUID")

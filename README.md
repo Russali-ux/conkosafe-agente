@@ -77,13 +77,20 @@ para trabajar este repo con Claude Code (ver `docs/AGENTES-IA.md` en conkosafe-l
 |---|---|---|
 | `SUPABASE_URL` | sí | `https://ggbnfdaxtsngsjssrwrl.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | sí | Supabase → Project Settings → API keys → `service_role` |
-| `ANTHROPIC_API_KEY` | recomendado | console.anthropic.com → API Keys. Sin ella: motor heurístico |
+| `ANTHROPIC_API_KEY` | respaldo | Ya no hace falta: la clave se pone en ConkoSafe → **Configuración IA** (ver abajo). Este secreto solo se usa si el panel no tiene clave |
 | `ANALYZER_DISPATCH_TOKEN` | opcional | PAT con *Actions: Read and write* en Alertas-analyzer, para que el agente pueda pedir datos frescos |
 
 **GitHub → Settings → Pages:** Source *Deploy from a branch*, rama `main`, carpeta `/ (root)`.
 
 **Supabase → Edge Functions → Secrets:**
 - `GH_DISPATCH_TOKEN` = PAT fine-grained con acceso a **conkosafe-agente** y permiso *Contents: Read and write*.
+
+## Clave de Claude desde ConkoSafe
+
+El administrador la coloca en https://conkosafe-ia.vercel.app/apps/configuracion-ia/ . Queda cifrada en Supabase Vault
+(`public.ia_config`, migración `supabase/40_config_ia.sql` del repo conkosafe-ia) y `agente.py` la lee al iniciar cada
+corrida con la `service_role` (`rpc/ia_estado` y `rpc/ia_obtener_clave`; anon y authenticated no tienen acceso).
+Si el interruptor «IA activa» está apagado, el agente usa el motor heurístico aunque exista el secreto de GitHub.
 
 ## Probar en local
 
