@@ -26,6 +26,7 @@ Variables de entorno
   ANALYZER_DISPATCH_TOKEN      opcional: PAT con Actions read/write en Alertas-analyzer para
                                disparar sus scrapers (sin él, el agente usa los datos ya cargados)
   ANALYZER_REPO                opcional, por defecto Russali-ux/Alertas-analyzer
+  LAB_LECTURA_CLAVE            clave para leer las corridas de Conkosafe LAB (la misma que en su proyecto de Vercel)
   GITHUB_RUN_URL               opcional, enlace a la corrida actual
 """
 from __future__ import annotations
@@ -125,6 +126,9 @@ RED_MAX_FILAS = 20000
 
 # Conkosafe Lab: corridas con DATOS SIMULADOS publicadas en Vercel (solo lectura, URL fija).
 LAB_URL = (os.environ.get("AGENTE_LAB_URL") or "https://conkosafe-lab-web.vercel.app").rstrip("/")
+# El laboratorio pide sesión; esta clave (≥ 32 caracteres, sin espacios) permite leer solo /data desde aquí.
+RE_LAB_CLAVE = re.compile(r"[\x21-\x7e]{32,}")
+LAB_CLAVE = (os.environ.get("LAB_LECTURA_CLAVE") or "").strip()
 AVISO_SIMULADO = ("DATOS SIMULADOS — Conkosafe Lab. No constituyen evidencia de seguridad de ningún producto "
                   "real ni deben notificarse a DIGEMID.")
 RE_CORRIDA = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{2,60}\.json$")
@@ -419,7 +423,16 @@ _CACHE_LAB: dict[str, dict] = {}
 
 def _lab_get(ruta: str) -> tuple[object, str]:
     """GET a {LAB_URL}/data/<ruta> con tope de tamaño. Devuelve (json, sha256 del cuerpo)."""
-    with requests.get(f"{LAB_URL}/data/{quote(ruta)}", timeout=30, stream=True) as r:
+    clave_ok = bool(RE_LAB_CLAVE.fullmatch(LAB_CLAVE)) and LAB_URL.startswith("https://")
+    # Sin redirecciones: la clave no debe llegar a otro servidor.
+    with requests.get(f"{LAB_URL}/data/{quote(ruta)}", headers={"X-Lab-Lectura": LAB_CLAVE} if clave_ok else {},
+                      timeout=30, stream=True, allow_redirects=False) as r:
+        if r.status_code == 401:
+            raise ValueError("Conkosafe LAB rechazó la clave de lectura: LAB_LECTURA_CLAVE debe ser igual en Vercel y en GitHub"
+                             if clave_ok else "Conkosafe LAB pide una clave de lectura: falta el secreto LAB_LECTURA_CLAVE "
+                             "en GitHub o no es válido (mínimo 32 caracteres, sin espacios)")
+        if r.is_redirect:
+            raise ValueError("Conkosafe LAB respondió con una redirección inesperada")
         r.raise_for_status()
         cuerpo = r.raw.read(MAX_BYTES_LAB + 1, decode_content=True)
     if len(cuerpo) > MAX_BYTES_LAB:
