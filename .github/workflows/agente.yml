@@ -44,6 +44,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           AGENTE_MODELO: ${{ vars.AGENTE_MODELO }}
           ANALYZER_DISPATCH_TOKEN: ${{ secrets.ANALYZER_DISPATCH_TOKEN }}
+          LAB_LECTURA_CLAVE: ${{ secrets.LAB_LECTURA_CLAVE }}
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           TAREA: ${{ github.event.client_payload.tarea_id || github.event.inputs.tarea_id }}
         run: |

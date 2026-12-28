@@ -36,7 +36,7 @@ La [Planta farmacéutica](https://conkosafe-lab-web.vercel.app/produccion) abre 
 la tarea queda con `tipo = analisis_corrida`, `origen = lab_planta` y la foto en `contexto` (migración `002`).
 
 - Herramienta `leer_corrida_lab`: solo corridas listadas en `https://conkosafe-lab-web.vercel.app/data/index.json`
-  (URL fija, tope de tamaño, SHA-256 registrado en la bitácora, estación «Conkosafe Lab (simulado)»).
+  con la clave `LAB_LECTURA_CLAVE`, porque el laboratorio pide sesión (URL fija, tope de tamaño, SHA-256 registrado en la bitácora, estación «Conkosafe Lab (simulado)»).
 - Privilegio mínimo: estas tareas no ven el portafolio ni disparan scrapers.
 - El informe tiene tres secciones (hallazgos simulados · contraste con fuentes reales · limitaciones). El código añade
   el aviso de datos simulados y lo **rechaza** si el contraste real nombra un fármaco ficticio o repite una métrica de
@@ -78,6 +78,7 @@ para trabajar este repo con Claude Code (ver `docs/AGENTES-IA.md` en conkosafe-l
 | `SUPABASE_URL` | sí | `https://ggbnfdaxtsngsjssrwrl.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | sí | Supabase → Project Settings → API keys → `service_role` |
 | `ANTHROPIC_API_KEY` | respaldo | Ya no hace falta: la clave se pone en ConkoSafe → **Configuración IA** (ver abajo). Este secreto solo se usa si el panel no tiene clave |
+| `LAB_LECTURA_CLAVE` | para «Encargar análisis» | Clave de 32 caracteres o más, igual a la variable `LAB_LECTURA_CLAVE` del proyecto `conkosafe-lab-web` en Vercel. Sin ella, el laboratorio no deja leer sus corridas |
 | `ANALYZER_DISPATCH_TOKEN` | opcional | PAT con *Actions: Read and write* en Alertas-analyzer, para que el agente pueda pedir datos frescos |
 
 **GitHub → Settings → Pages:** Source *Deploy from a branch*, rama `main`, carpeta `/ (root)`.
